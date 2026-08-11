@@ -9,7 +9,9 @@ from matplotlib import image as matplotlib_image
 
 from render.map_renderer import (
     save_contour_map,
+    save_faceted_terrain_map,
     save_heightmap_preview,
+    save_shaded_terrain_map,
     save_terrain_map,
 )
 
@@ -97,6 +99,106 @@ class TerrainMapTests(unittest.TestCase):
                             output_path,
                             major_interval=major_interval,
                         )
+
+    def test_shaded_map_is_exact_size_and_darker_than_unshaded_map(self) -> None:
+        y, x = np.mgrid[-1.0:1.0:81j, -1.0:1.0:101j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+        hillshade = np.linspace(0.5, 0.9, heightmap.size, dtype=np.float32).reshape(
+            heightmap.shape
+        )
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            base_path = Path(temporary_directory) / "terrain_color.png"
+            shaded_path = Path(temporary_directory) / "terrain_map.png"
+            save_terrain_map(heightmap, base_path)
+            save_shaded_terrain_map(heightmap, hillshade, shaded_path)
+            base_image = matplotlib_image.imread(base_path)
+            shaded_image = matplotlib_image.imread(shaded_path)
+
+        self.assertEqual(shaded_image.shape[:2], heightmap.shape)
+        self.assertLess(
+            float(shaded_image[..., :3].mean()),
+            float(base_image[..., :3].mean()),
+        )
+
+    def test_rejects_invalid_hillshade_blend(self) -> None:
+        heightmap = np.zeros((5, 7), dtype=np.float32)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "terrain_map.png"
+            with self.assertRaises(ValueError):
+                save_shaded_terrain_map(
+                    heightmap,
+                    np.zeros((7, 5), dtype=np.float32),
+                    output_path,
+                )
+            with self.assertRaises(ValueError):
+                save_shaded_terrain_map(
+                    heightmap,
+                    np.full_like(heightmap, 1.1),
+                    output_path,
+                )
+            with self.assertRaises(ValueError):
+                save_shaded_terrain_map(
+                    heightmap,
+                    np.ones_like(heightmap),
+                    output_path,
+                    shade_strength=1.1,
+                )
+
+    def test_faceted_map_supports_future_triangle_exclusion_mask(self) -> None:
+        y, x = np.mgrid[-1.0:1.0:81j, -1.0:1.0:101j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+        excluded = np.ones(12, dtype=np.bool_)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            excluded_path = Path(temporary_directory) / "excluded.png"
+            zero_strength_path = Path(temporary_directory) / "zero_strength.png"
+            save_faceted_terrain_map(
+                heightmap,
+                excluded_path,
+                mesh_columns=4,
+                mesh_rows=3,
+                excluded_triangles=excluded,
+            )
+            save_faceted_terrain_map(
+                heightmap,
+                zero_strength_path,
+                mesh_columns=4,
+                mesh_rows=3,
+                shade_strength=0.0,
+            )
+            excluded_image = matplotlib_image.imread(excluded_path)
+            zero_strength_image = matplotlib_image.imread(zero_strength_path)
+
+        self.assertEqual(excluded_image.shape[:2], heightmap.shape)
+        np.testing.assert_array_equal(excluded_image, zero_strength_image)
+
+    def test_rejects_invalid_faceted_map_parameters(self) -> None:
+        heightmap = np.zeros((9, 11), dtype=np.float32)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "faceted.png"
+            with self.assertRaises(ValueError):
+                save_faceted_terrain_map(
+                    heightmap,
+                    output_path,
+                    slope_quantile=1.1,
+                )
+            with self.assertRaises(ValueError):
+                save_faceted_terrain_map(
+                    heightmap,
+                    output_path,
+                    minimum_height=-0.1,
+                )
+            with self.assertRaises(ValueError):
+                save_faceted_terrain_map(
+                    heightmap,
+                    output_path,
+                    mesh_columns=4,
+                    mesh_rows=3,
+                    excluded_triangles=np.zeros(11, dtype=np.bool_),
+                )
 
 
 if __name__ == "__main__":

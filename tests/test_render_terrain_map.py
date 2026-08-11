@@ -32,6 +32,48 @@ class RenderTerrainMapCommandTests(unittest.TestCase):
         self.assertEqual(image.shape[:2], (9, 11))
         self.assertEqual(original_bytes, unchanged_bytes)
 
+    def test_hillshade_flag_uses_final_map_output_name(self) -> None:
+        heightmap = np.linspace(0.0, 1.0, 99, dtype=np.float32).reshape(9, 11)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            heightmap_path = Path(temporary_directory) / "heightmap.npy"
+            np.save(heightmap_path, heightmap, allow_pickle=False)
+
+            with redirect_stdout(StringIO()):
+                exit_code = main([str(heightmap_path), "--with-hillshade"])
+
+            terrain_map_path = Path(temporary_directory) / "terrain_map.png"
+            image = matplotlib_image.imread(terrain_map_path)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(image.shape[:2], (9, 11))
+
+    def test_faceted_flag_uses_design_contour_defaults(self) -> None:
+        y, x = np.mgrid[-1.0:1.0:81j, -1.0:1.0:101j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            heightmap_path = Path(temporary_directory) / "heightmap.npy"
+            np.save(heightmap_path, heightmap, allow_pickle=False)
+
+            with redirect_stdout(StringIO()):
+                exit_code = main(
+                    [
+                        str(heightmap_path),
+                        "--with-faceted-shadows",
+                        "--mesh-columns",
+                        "8",
+                        "--mesh-rows",
+                        "6",
+                    ]
+                )
+
+            output_path = Path(temporary_directory) / "terrain_map_faceted.png"
+            image = matplotlib_image.imread(output_path)
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(image.shape[:2], heightmap.shape)
+
 
 if __name__ == "__main__":
     unittest.main()
