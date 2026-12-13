@@ -1,0 +1,1274 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Terrain Base-Map Studio · 等高线底图交互工坊</title>
+  <style>
+    :root {
+      --bg-stage: #17181b;
+      --bg-dot: #26282e;
+      --bg-panel: #f7f6f2;
+      --bg-card: #ffffff;
+      --bg-subtle: #eeece6;
+      --border: #e1ded6;
+      --border-strong: #cbc6bb;
+      --text-main: #1f2321;
+      --text-muted: #656b67;
+      --accent: #3d5248;
+      --accent-hover: #2f4038;
+      --accent-soft: #e6ede9;
+      --danger: #a84238;
+      --radius: 10px;
+      --radius-sm: 7px;
+      --shadow-canvas: 0 24px 64px rgba(0, 0, 0, 0.45), 0 2px 10px rgba(0, 0, 0, 0.28);
+      --font-sans: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, -apple-system, sans-serif;
+      --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      font-family: var(--font-sans);
+      color: var(--text-main);
+      background: var(--bg-stage);
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .app {
+      display: grid;
+      grid-template-columns: 1fr 376px;
+      height: 100vh;
+      width: 100vw;
+    }
+
+    /* Left Interactive Canvas Stage */
+    .stage {
+      position: relative;
+      overflow: hidden;
+      background-color: var(--bg-stage);
+      background-image: radial-gradient(var(--bg-dot) 1px, transparent 1px);
+      background-size: 20px 20px;
+      cursor: grab;
+      user-select: none;
+    }
+    .stage.dragging { cursor: grabbing; }
+
+    .canvas-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      transform-origin: 0 0;
+      will-change: transform;
+    }
+
+    #mapImage {
+      display: block;
+      box-shadow: var(--shadow-canvas);
+      border-radius: 3px;
+      background: #e9e6de;
+      pointer-events: none;
+      transition: opacity 0.14s ease;
+    }
+    #mapImage.loading { opacity: 0.78; }
+
+    .hud-top {
+      position: absolute;
+      top: 16px;
+      left: 16px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      z-index: 10;
+      pointer-events: none;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(24, 26, 30, 0.84);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(255, 255, 255, 0.09);
+      color: #e8e9ec;
+      font-size: 12px;
+      font-family: var(--font-mono);
+      letter-spacing: 0.01em;
+    }
+    .pill-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #6cc293;
+    }
+    .pill-dot.busy {
+      background: #eab364;
+      animation: pulse 0.9s infinite ease-in-out;
+    }
+    @keyframes pulse {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.8); }
+    }
+
+    .hud-bottom {
+      position: absolute;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 8px;
+      border-radius: 999px;
+      background: rgba(24, 26, 30, 0.88);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      z-index: 10;
+    }
+    .stage-btn {
+      border: none;
+      background: transparent;
+      color: #dcdfe4;
+      font-size: 12px;
+      padding: 5px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-family: var(--font-sans);
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    .stage-btn:hover { background: rgba(255, 255, 255, 0.12); color: #ffffff; }
+    .stage-btn.active { background: #3d5248; color: #ffffff; }
+    .stage-sep {
+      width: 1px;
+      height: 16px;
+      background: rgba(255, 255, 255, 0.14);
+      margin: 0 2px;
+    }
+
+    .toast {
+      position: absolute;
+      top: 16px;
+      right: 16px;
+      max-width: 380px;
+      padding: 10px 14px;
+      border-radius: var(--radius);
+      background: rgba(24, 26, 30, 0.92);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      color: #f0f2f4;
+      font-size: 12.5px;
+      line-height: 1.5;
+      z-index: 20;
+      opacity: 0;
+      transform: translateY(-6px);
+      pointer-events: none;
+      transition: opacity 0.2s ease, transform 0.2s ease;
+    }
+    .toast.show {
+      opacity: 1;
+      transform: translateY(0);
+      pointer-events: auto;
+    }
+    .toast.error {
+      border-color: rgba(224, 108, 96, 0.6);
+      background: rgba(54, 22, 20, 0.95);
+    }
+    .toast a {
+      color: #9ed7b6;
+      text-decoration: underline;
+      margin-left: 6px;
+      font-weight: 600;
+    }
+
+    /* Right Control Sidebar */
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      border-left: 1px solid var(--border);
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    .sidebar-header {
+      padding: 16px 18px 12px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-card);
+    }
+    .brand-title {
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .brand-sub {
+      margin-top: 3px;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 14px 16px 24px;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .sidebar-scroll::-webkit-scrollbar { width: 6px; }
+    .sidebar-scroll::-webkit-scrollbar-thumb {
+      background: #cfcbc2;
+      border-radius: 3px;
+    }
+
+    .section {
+      background: var(--bg-card);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 13px 14px;
+    }
+    .section-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      margin-bottom: 11px;
+    }
+    .section-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--text-main);
+      letter-spacing: 0.02em;
+    }
+    .text-btn {
+      border: none;
+      background: transparent;
+      color: var(--accent);
+      font-size: 11.5px;
+      cursor: pointer;
+      padding: 2px 5px;
+      border-radius: 5px;
+    }
+    .text-btn:hover { background: var(--accent-soft); }
+
+    /* Segmented Tabs */
+    .segmented {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 4px;
+      padding: 3px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-subtle);
+      margin-bottom: 11px;
+    }
+    .seg-btn {
+      border: none;
+      background: transparent;
+      color: var(--text-muted);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 6px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    .seg-btn.active {
+      background: var(--bg-card);
+      color: var(--text-main);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
+    }
+
+    /* Palette Cards */
+    .palette-grid {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      margin-bottom: 12px;
+    }
+    .palette-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      border: 1.5px solid var(--border);
+      background: #fcfbf9;
+      cursor: pointer;
+      transition: border-color 0.15s ease, background 0.15s ease;
+      text-align: left;
+    }
+    .palette-card:hover { border-color: var(--border-strong); background: #ffffff; }
+    .palette-card.active {
+      border-color: var(--accent);
+      background: var(--accent-soft);
+    }
+    .palette-meta { min-width: 0; }
+    .palette-name { font-size: 12.5px; font-weight: 600; color: var(--text-main); }
+    .palette-sub { font-size: 11px; color: var(--text-muted); margin-top: 1px; }
+    .swatch-strip {
+      display: flex;
+      height: 18px;
+      width: 78px;
+      border-radius: 4px;
+      overflow: hidden;
+      border: 1px solid rgba(0, 0, 0, 0.12);
+      flex-shrink: 0;
+    }
+    .swatch-strip span { flex: 1; }
+
+    /* Form Controls */
+    .row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 9px;
+    }
+    .row:last-child { margin-bottom: 0; }
+
+    .input, .select {
+      width: 100%;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--text-main);
+      font-size: 12.5px;
+      font-family: var(--font-sans);
+      outline: none;
+    }
+    .input:focus, .select:focus { border-color: var(--accent); }
+
+    .btn-secondary {
+      border: 1px solid var(--border-strong);
+      background: #ffffff;
+      color: var(--text-main);
+      font-size: 12px;
+      font-weight: 600;
+      padding: 7px 10px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      white-space: nowrap;
+      transition: background 0.15s ease, border-color 0.15s ease;
+    }
+    .btn-secondary:hover { background: var(--bg-subtle); border-color: var(--accent); }
+
+    .chip-group {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .chip {
+      border: 1px solid var(--border);
+      background: var(--bg-panel);
+      color: var(--text-muted);
+      font-size: 11.5px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-family: var(--font-mono);
+    }
+    .chip.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .control {
+      margin-bottom: 10px;
+    }
+    .control:last-child { margin-bottom: 0; }
+    .control-top {
+      display: flex;
+      justify-content: space-between;
+      align-items: baseline;
+      margin-bottom: 4px;
+    }
+    .control-label {
+      font-size: 12px;
+      color: var(--text-main);
+    }
+    .control-value {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+    }
+
+    input[type="range"] {
+      width: 100%;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+      height: 5px;
+    }
+
+    .divider {
+      height: 1px;
+      background: var(--border);
+      margin: 11px 0;
+    }
+
+    .hidden { display: none !important; }
+
+    /* Footer Export Bar */
+    .sidebar-footer {
+      padding: 12px 16px 14px;
+      border-top: 1px solid var(--border);
+      background: var(--bg-card);
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .export-meta {
+      display: flex;
+      justify-content: space-between;
+      font-size: 11.5px;
+      color: var(--text-muted);
+    }
+    .btn-primary {
+      width: 100%;
+      border: none;
+      background: var(--accent);
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      transition: background 0.15s ease, opacity 0.15s ease;
+    }
+    .btn-primary:hover { background: var(--accent-hover); }
+    .btn-primary:disabled { opacity: 0.6; cursor: wait; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <main class="stage" id="stage">
+      <div class="hud-top">
+        <div class="pill">
+          <span class="pill-dot" id="statusDot"></span>
+          <span id="statusText">初始化中...</span>
+        </div>
+        <div class="pill" id="dimsPill">-- × --</div>
+        <div class="pill" id="timePill">-- ms</div>
+      </div>
+
+      <div class="toast" id="toast"></div>
+
+      <div class="canvas-layer" id="canvasLayer">
+        <img id="mapImage" alt="地形底图预览" draggable="false" />
+      </div>
+
+      <div class="hud-bottom">
+        <button class="stage-btn" id="zoomOutBtn" title="缩小">−</button>
+        <button class="stage-btn" id="zoomFitBtn" title="适应窗口">适应</button>
+        <button class="stage-btn" id="zoom100Btn" title="原始像素 1:1">100%</button>
+        <button class="stage-btn" id="zoomInBtn" title="放大">+</button>
+        <span class="stage-sep"></span>
+        <button class="stage-btn active" id="previewFastBtn">快速预览</button>
+        <button class="stage-btn" id="previewHdBtn">高清原寸</button>
+      </div>
+    </main>
+
+    <aside class="sidebar">
+      <div class="sidebar-header">
+        <div class="brand-title">
+          <span>等高线底图工坊</span>
+          <span style="font-size:11px;font-family:var(--font-mono);color:var(--text-muted);">A+B Studio</span>
+        </div>
+        <div class="brand-sub">滚轮缩放 / 拖拽画布查看细节 · 调好后一键导出高清底图</div>
+      </div>
+
+      <div class="sidebar-scroll">
+        <!-- 1. Terrain Source -->
+        <section class="section">
+          <div class="section-head">
+            <span class="section-title">1. 地形来源</span>
+          </div>
+          <div class="segmented">
+            <button class="seg-btn active" id="srcSavedBtn">已有高度场</button>
+            <button class="seg-btn" id="srcGenBtn">随机生成</button>
+          </div>
+
+          <div id="savedPane">
+            <div class="row">
+              <select class="select" id="savedSelect"></select>
+            </div>
+          </div>
+
+          <div id="generatePane" class="hidden">
+            <div class="row">
+              <input class="input" id="seedInput" type="number" value="20260811" placeholder="随机种子" />
+              <button class="btn-secondary" id="randomSeedBtn">随机换图</button>
+            </div>
+
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">导出分辨率</span>
+                <span class="control-value" id="resLabel">1280 × 960</span>
+              </div>
+              <div class="chip-group" id="resChips">
+                <button class="chip" data-w="960" data-h="720">960×720</button>
+                <button class="chip active" data-w="1280" data-h="960">1280×960</button>
+                <button class="chip" data-w="1600" data-h="1200">1600×1200</button>
+                <button class="chip" data-w="1920" data-h="1080">1920×1080</button>
+              </div>
+            </div>
+
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">宏观频率 (base_frequency)</span>
+                <span class="control-value" id="valFreq">2</span>
+              </div>
+              <input type="range" id="freqRange" min="1" max="6" step="1" value="2" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">细节层数 (octaves)</span>
+                <span class="control-value" id="valOctaves">6</span>
+              </div>
+              <input type="range" id="octavesRange" min="2" max="8" step="1" value="6" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">细节持续度 (persistence)</span>
+                <span class="control-value" id="valPersistence">0.50</span>
+              </div>
+              <input type="range" id="persistenceRange" min="0.25" max="0.75" step="0.05" value="0.50" />
+            </div>
+          </div>
+        </section>
+
+        <!-- 2. Aesthetic Style -->
+        <section class="section">
+          <div class="section-head">
+            <span class="section-title">2. 视觉风格与配色</span>
+            <button class="text-btn" id="resetStyleBtn">恢复默认</button>
+          </div>
+
+          <div class="segmented">
+            <button class="seg-btn active" id="modeSoftBtn">路线 A · 柔光光滑</button>
+            <button class="seg-btn" id="modeHandBtn">路线 B · 手绘水粉</button>
+          </div>
+
+          <div class="palette-grid" id="paletteGrid"></div>
+
+          <div class="divider"></div>
+
+          <!-- Shared Lighting & Contour Controls -->
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">主光方向 (azimuth)</span>
+              <span class="control-value" id="valAzimuth">315°</span>
+            </div>
+            <input type="range" id="azimuthRange" min="0" max="360" step="5" value="315" />
+          </div>
+
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">太阳高度角 (altitude)</span>
+              <span class="control-value" id="valAltitude">42°</span>
+            </div>
+            <input type="range" id="altitudeRange" min="15" max="75" step="1" value="42" />
+          </div>
+
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">山体立体深度</span>
+              <span class="control-value" id="valExag">0.22</span>
+            </div>
+            <input type="range" id="exagRange" min="0.08" max="0.55" step="0.01" value="0.22" />
+          </div>
+
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">阴影强度</span>
+              <span class="control-value" id="valShadow">0.36</span>
+            </div>
+            <input type="range" id="shadowRange" min="0.00" max="0.80" step="0.02" value="0.36" />
+          </div>
+
+          <div class="divider"></div>
+
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">等高距 (interval)</span>
+              <span class="control-value" id="valInterval">0.08</span>
+            </div>
+            <input type="range" id="intervalRange" min="0.04" max="0.16" step="0.01" value="0.08" />
+          </div>
+
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">主等高线倍率</span>
+              <span class="control-value" id="valMajor">3× (0.24)</span>
+            </div>
+            <div class="chip-group" id="majorChips">
+              <button class="chip" data-mult="2">2×</button>
+              <button class="chip active" data-mult="3">3×</button>
+              <button class="chip" data-mult="4">4×</button>
+            </div>
+          </div>
+
+          <!-- Route A Exclusive Controls -->
+          <div id="softControls">
+            <div class="divider"></div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">迎光暖高光</span>
+                <span class="control-value" id="valHighlight">0.18</span>
+              </div>
+              <input type="range" id="highlightRange" min="0.00" max="0.45" step="0.02" value="0.18" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">宏观山体体块权重</span>
+                <span class="control-value" id="valMacro">0.58</span>
+              </div>
+              <input type="range" id="macroRange" min="0.00" max="1.00" step="0.02" value="0.58" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">等高线曲线光滑度</span>
+                <span class="control-value" id="valSmooth">0.012</span>
+              </div>
+              <input type="range" id="smoothRange" min="0.000" max="0.030" step="0.001" value="0.012" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">过滤碎小环阈值</span>
+                <span class="control-value" id="valMinLen">0.028</span>
+              </div>
+              <input type="range" id="minLenRange" min="0.000" max="0.080" step="0.002" value="0.028" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">等高线不透明度</span>
+                <span class="control-value" id="valAlpha">0.72</span>
+              </div>
+              <input type="range" id="alphaRange" min="0.00" max="1.00" step="0.02" value="0.72" />
+            </div>
+          </div>
+
+          <!-- Route B Exclusive Controls -->
+          <div id="handControls" class="hidden">
+            <div class="divider"></div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">陡坡斜线排线强度</span>
+                <span class="control-value" id="valHatch">0.34</span>
+              </div>
+              <input type="range" id="hatchRange" min="0.00" max="0.75" step="0.02" value="0.34" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">纸面纤维肌理</span>
+                <span class="control-value" id="valGrain">0.045</span>
+              </div>
+              <input type="range" id="grainRange" min="0.000" max="0.120" step="0.005" value="0.045" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">墨线手绘粗粝抖动</span>
+                <span class="control-value" id="valRough">0.70</span>
+              </div>
+              <input type="range" id="roughRange" min="0.00" max="1.80" step="0.05" value="0.70" />
+            </div>
+            <div class="control">
+              <div class="control-top">
+                <span class="control-label">主墨线粗细</span>
+                <span class="control-value" id="valMajorLw">1.65</span>
+              </div>
+              <input type="range" id="majorLwRange" min="0.80" max="2.60" step="0.05" value="1.65" />
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="sidebar-footer">
+        <div class="export-meta">
+          <span id="exportSummary">目标：当前样式高清底图</span>
+          <span style="font-family:var(--font-mono);" id="exportDims">1280 × 960</span>
+        </div>
+        <button class="btn-primary" id="exportBtn">导出高清底图并保存参数</button>
+      </div>
+    </aside>
+  </div>
+
+  <script>
+    const state = {
+      catalog: null,
+      defaults: null,
+      savedHeightmaps: [],
+      source: "saved",
+      savedName: "",
+      preview: true,
+      styleMode: "soft_relief",
+      majorMultiplier: 3,
+      terrain: {
+        seed: 20260811,
+        width: 1280,
+        height: 960,
+        base_frequency: 2,
+        octaves: 6,
+        persistence: 0.5,
+        lacunarity: 2.0,
+      },
+      styles: {
+        soft_relief: {},
+        hand_drawn: {},
+      },
+      viewport: {
+        scale: 1,
+        x: 0,
+        y: 0,
+        fittedOnce: false,
+      },
+    };
+
+    const el = {
+      stage: document.getElementById("stage"),
+      canvasLayer: document.getElementById("canvasLayer"),
+      mapImage: document.getElementById("mapImage"),
+      statusDot: document.getElementById("statusDot"),
+      statusText: document.getElementById("statusText"),
+      dimsPill: document.getElementById("dimsPill"),
+      timePill: document.getElementById("timePill"),
+      toast: document.getElementById("toast"),
+      srcSavedBtn: document.getElementById("srcSavedBtn"),
+      srcGenBtn: document.getElementById("srcGenBtn"),
+      savedPane: document.getElementById("savedPane"),
+      generatePane: document.getElementById("generatePane"),
+      savedSelect: document.getElementById("savedSelect"),
+      seedInput: document.getElementById("seedInput"),
+      randomSeedBtn: document.getElementById("randomSeedBtn"),
+      resChips: document.getElementById("resChips"),
+      resLabel: document.getElementById("resLabel"),
+      freqRange: document.getElementById("freqRange"),
+      octavesRange: document.getElementById("octavesRange"),
+      persistenceRange: document.getElementById("persistenceRange"),
+      valFreq: document.getElementById("valFreq"),
+      valOctaves: document.getElementById("valOctaves"),
+      valPersistence: document.getElementById("valPersistence"),
+      modeSoftBtn: document.getElementById("modeSoftBtn"),
+      modeHandBtn: document.getElementById("modeHandBtn"),
+      paletteGrid: document.getElementById("paletteGrid"),
+      resetStyleBtn: document.getElementById("resetStyleBtn"),
+      azimuthRange: document.getElementById("azimuthRange"),
+      altitudeRange: document.getElementById("altitudeRange"),
+      exagRange: document.getElementById("exagRange"),
+      shadowRange: document.getElementById("shadowRange"),
+      intervalRange: document.getElementById("intervalRange"),
+      majorChips: document.getElementById("majorChips"),
+      softControls: document.getElementById("softControls"),
+      handControls: document.getElementById("handControls"),
+      highlightRange: document.getElementById("highlightRange"),
+      macroRange: document.getElementById("macroRange"),
+      smoothRange: document.getElementById("smoothRange"),
+      minLenRange: document.getElementById("minLenRange"),
+      alphaRange: document.getElementById("alphaRange"),
+      hatchRange: document.getElementById("hatchRange"),
+      grainRange: document.getElementById("grainRange"),
+      roughRange: document.getElementById("roughRange"),
+      majorLwRange: document.getElementById("majorLwRange"),
+      valAzimuth: document.getElementById("valAzimuth"),
+      valAltitude: document.getElementById("valAltitude"),
+      valExag: document.getElementById("valExag"),
+      valShadow: document.getElementById("valShadow"),
+      valInterval: document.getElementById("valInterval"),
+      valMajor: document.getElementById("valMajor"),
+      valHighlight: document.getElementById("valHighlight"),
+      valMacro: document.getElementById("valMacro"),
+      valSmooth: document.getElementById("valSmooth"),
+      valMinLen: document.getElementById("valMinLen"),
+      valAlpha: document.getElementById("valAlpha"),
+      valHatch: document.getElementById("valHatch"),
+      valGrain: document.getElementById("valGrain"),
+      valRough: document.getElementById("valRough"),
+      valMajorLw: document.getElementById("valMajorLw"),
+      previewFastBtn: document.getElementById("previewFastBtn"),
+      previewHdBtn: document.getElementById("previewHdBtn"),
+      exportBtn: document.getElementById("exportBtn"),
+      exportSummary: document.getElementById("exportSummary"),
+      exportDims: document.getElementById("exportDims"),
+    };
+
+    let renderTimer = null;
+    let activeAbort = null;
+    let activeObjectUrl = null;
+    let toastTimer = null;
+
+    function activeStyle() {
+      return state.styles[state.styleMode];
+    }
+
+    function showToast(html, isError = false) {
+      el.toast.innerHTML = html;
+      el.toast.classList.toggle("error", isError);
+      el.toast.classList.add("show");
+      clearTimeout(toastTimer);
+      toastTimer = setTimeout(() => el.toast.classList.remove("show"), isError ? 5200 : 6500);
+    }
+
+    function setStatus(text, busy = false) {
+      el.statusText.textContent = text;
+      el.statusDot.classList.toggle("busy", busy);
+    }
+
+    function applyTransform() {
+      const { x, y, scale } = state.viewport;
+      el.canvasLayer.style.transform = `translate(${x}px, ${y}px) scale(${scale})`;
+    }
+
+    function fitImageToStage() {
+      const w = el.mapImage.naturalWidth;
+      const h = el.mapImage.naturalHeight;
+      if (!w || !h) return;
+      const rect = el.stage.getBoundingClientRect();
+      const pad = 64;
+      const scale = Math.min((rect.width - pad) / w, (rect.height - pad) / h, 1.35);
+      state.viewport.scale = Math.max(0.25, scale);
+      state.viewport.x = (rect.width - w * state.viewport.scale) / 2;
+      state.viewport.y = (rect.height - h * state.viewport.scale) / 2;
+      applyTransform();
+    }
+
+    function zoomAround(factor, clientX, clientY) {
+      const rect = el.stage.getBoundingClientRect();
+      const px = (clientX ?? rect.left + rect.width / 2) - rect.left;
+      const py = (clientY ?? rect.top + rect.height / 2) - rect.top;
+      const prev = state.viewport.scale;
+      const next = Math.min(4.5, Math.max(0.25, prev * factor));
+      const ratio = next / prev;
+      state.viewport.x = px - (px - state.viewport.x) * ratio;
+      state.viewport.y = py - (py - state.viewport.y) * ratio;
+      state.viewport.scale = next;
+      applyTransform();
+    }
+
+    function renderPaletteCards() {
+      const items = state.catalog[state.styleMode] || [];
+      const current = activeStyle().palette;
+      el.paletteGrid.innerHTML = "";
+      for (const item of items) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "palette-card" + (item.name === current ? " active" : "");
+        const swatches = item.swatches
+          .map((c) => `<span style="background:${c};"></span>`)
+          .join("");
+        btn.innerHTML = `
+          <div class="palette-meta">
+            <div class="palette-name">${item.title}</div>
+            <div class="palette-sub">${item.subtitle}</div>
+          </div>
+          <div class="swatch-strip">${swatches}</div>
+        `;
+        btn.addEventListener("click", () => {
+          activeStyle().palette = item.name;
+          renderPaletteCards();
+          updateExportSummary();
+          scheduleRender(0);
+        });
+        el.paletteGrid.appendChild(btn);
+      }
+    }
+
+    function refreshSavedDropdown() {
+      el.savedSelect.innerHTML = "";
+      if (!state.savedHeightmaps.length) {
+        const opt = document.createElement("option");
+        opt.value = "";
+        opt.textContent = "output/ 下暂无已有 heightmap.npy";
+        el.savedSelect.appendChild(opt);
+        return;
+      }
+      for (const item of state.savedHeightmaps) {
+        const opt = document.createElement("option");
+        opt.value = item.name;
+        opt.textContent = `${item.name}  (${item.width} × ${item.height})`;
+        if (item.name === state.savedName) opt.selected = true;
+        el.savedSelect.appendChild(opt);
+      }
+    }
+
+    function updateExportSummary() {
+      const modeName = state.styleMode === "soft_relief" ? "柔光光滑" : "手绘水粉";
+      const pal = activeStyle().palette;
+      el.exportSummary.textContent = `${modeName} · ${pal}`;
+      if (state.source === "saved") {
+        const found = state.savedHeightmaps.find((x) => x.name === state.savedName);
+        el.exportDims.textContent = found ? `${found.width} × ${found.height}` : "-- × --";
+      } else {
+        el.exportDims.textContent = `${state.terrain.width} × ${state.terrain.height}`;
+      }
+    }
+
+    function syncControlsFromState() {
+      const s = activeStyle();
+      const isSoft = state.styleMode === "soft_relief";
+
+      el.srcSavedBtn.classList.toggle("active", state.source === "saved");
+      el.srcGenBtn.classList.toggle("active", state.source === "generate");
+      el.savedPane.classList.toggle("hidden", state.source !== "saved");
+      el.generatePane.classList.toggle("hidden", state.source !== "generate");
+
+      el.modeSoftBtn.classList.toggle("active", isSoft);
+      el.modeHandBtn.classList.toggle("active", !isSoft);
+      el.softControls.classList.toggle("hidden", !isSoft);
+      el.handControls.classList.toggle("hidden", isSoft);
+
+      el.azimuthRange.value = s.azimuth;
+      el.valAzimuth.textContent = `${Math.round(s.azimuth)}°`;
+      el.altitudeRange.value = s.altitude;
+      el.valAltitude.textContent = `${Math.round(s.altitude)}°`;
+      el.exagRange.value = s.relief_exaggeration;
+      el.valExag.textContent = Number(s.relief_exaggeration).toFixed(2);
+      el.shadowRange.value = s.shadow_strength;
+      el.valShadow.textContent = Number(s.shadow_strength).toFixed(2);
+
+      el.intervalRange.value = s.interval;
+      el.valInterval.textContent = Number(s.interval).toFixed(2);
+      state.majorMultiplier = Math.max(2, Math.min(4, Math.round(s.major_interval / s.interval)));
+      el.valMajor.textContent = `${state.majorMultiplier}× (${Number(s.major_interval).toFixed(2)})`;
+      for (const chip of el.majorChips.querySelectorAll(".chip")) {
+        chip.classList.toggle("active", Number(chip.dataset.mult) === state.majorMultiplier);
+      }
+
+      if (isSoft) {
+        el.highlightRange.value = s.highlight_strength;
+        el.valHighlight.textContent = Number(s.highlight_strength).toFixed(2);
+        el.macroRange.value = s.macro_blend;
+        el.valMacro.textContent = Number(s.macro_blend).toFixed(2);
+        el.smoothRange.value = s.contour_smoothing;
+        el.valSmooth.textContent = Number(s.contour_smoothing).toFixed(3);
+        el.minLenRange.value = s.min_contour_length;
+        el.valMinLen.textContent = Number(s.min_contour_length).toFixed(3);
+        el.alphaRange.value = s.contour_alpha;
+        el.valAlpha.textContent = Number(s.contour_alpha).toFixed(2);
+      } else {
+        el.hatchRange.value = s.hatch_strength;
+        el.valHatch.textContent = Number(s.hatch_strength).toFixed(2);
+        el.grainRange.value = s.paper_grain;
+        el.valGrain.textContent = Number(s.paper_grain).toFixed(3);
+        el.roughRange.value = s.ink_roughness;
+        el.valRough.textContent = Number(s.ink_roughness).toFixed(2);
+        el.majorLwRange.value = s.major_linewidth;
+        el.valMajorLw.textContent = Number(s.major_linewidth).toFixed(2);
+      }
+
+      renderPaletteCards();
+      updateExportSummary();
+    }
+
+    function buildRequestPayload(preview) {
+      return {
+        source: state.source,
+        saved_name: state.savedName,
+        terrain: state.terrain,
+        style_mode: state.styleMode,
+        style: activeStyle(),
+        preview,
+      };
+    }
+
+    function scheduleRender(delayMs = 110) {
+      clearTimeout(renderTimer);
+      renderTimer = setTimeout(runRender, delayMs);
+    }
+
+    async function runRender() {
+      if (state.source === "saved" && !state.savedName) {
+        setStatus("请先选择高度场或切换到随机生成", false);
+        return;
+      }
+      if (activeAbort) activeAbort.abort();
+      activeAbort = new AbortController();
+
+      setStatus(state.preview ? "预览渲染中..." : "高清渲染中...", true);
+      el.mapImage.classList.add("loading");
+
+      try {
+        const res = await fetch("/api/render", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(buildRequestPayload(state.preview)),
+          signal: activeAbort.signal,
+        });
+        if (!res.ok) {
+          const err = await res.json().catch(() => ({ error: res.statusText }));
+          throw new Error(err.error || "渲染失败");
+        }
+        const width = res.headers.get("X-Image-Width") || "?";
+        const height = res.headers.get("X-Image-Height") || "?";
+        const ms = res.headers.get("X-Render-Ms") || "--";
+        const blob = await res.blob();
+        const url = URL.createObjectURL(blob);
+
+        const prevW = el.mapImage.naturalWidth;
+        const prevH = el.mapImage.naturalHeight;
+        el.mapImage.onload = () => {
+          if (activeObjectUrl) URL.revokeObjectURL(activeObjectUrl);
+          activeObjectUrl = url;
+          el.mapImage.classList.remove("loading");
+          if (!state.viewport.fittedOnce || prevW !== el.mapImage.naturalWidth || prevH !== el.mapImage.naturalHeight) {
+            fitImageToStage();
+            state.viewport.fittedOnce = true;
+          }
+        };
+        el.mapImage.src = url;
+        el.dimsPill.textContent = `${width} × ${height}${state.preview ? " 预览" : " 原寸"}`;
+        el.timePill.textContent = `${Math.round(Number(ms))} ms`;
+        setStatus("就绪", false);
+      } catch (err) {
+        if (err.name === "AbortError") return;
+        el.mapImage.classList.remove("loading");
+        setStatus("渲染错误", false);
+        showToast(`渲染失败：${err.message}`, true);
+      }
+    }
+
+    function bindEvents() {
+      // Stage Pan & Zoom
+      let dragging = false;
+      let startX = 0;
+      let startY = 0;
+      let originX = 0;
+      let originY = 0;
+
+      el.stage.addEventListener("pointerdown", (e) => {
+        if (e.target.closest(".hud-bottom, .toast")) return;
+        dragging = true;
+        startX = e.clientX;
+        startY = e.clientY;
+        originX = state.viewport.x;
+        originY = state.viewport.y;
+        el.stage.classList.add("dragging");
+        el.stage.setPointerCapture(e.pointerId);
+      });
+      el.stage.addEventListener("pointermove", (e) => {
+        if (!dragging) return;
+        state.viewport.x = originX + (e.clientX - startX);
+        state.viewport.y = originY + (e.clientY - startY);
+        applyTransform();
+      });
+      el.stage.addEventListener("pointerup", () => {
+        dragging = false;
+        el.stage.classList.remove("dragging");
+      });
+      el.stage.addEventListener("wheel", (e) => {
+        e.preventDefault();
+        zoomAround(e.deltaY < 0 ? 1.12 : 0.89, e.clientX, e.clientY);
+      }, { passive: false });
+      el.stage.addEventListener("dblclick", (e) => {
+        if (e.target.closest(".hud-bottom, .toast")) return;
+        fitImageToStage();
+      });
+
+      document.getElementById("zoomInBtn").addEventListener("click", () => zoomAround(1.2));
+      document.getElementById("zoomOutBtn").addEventListener("click", () => zoomAround(0.83));
+      document.getElementById("zoomFitBtn").addEventListener("click", fitImageToStage);
+      document.getElementById("zoom100Btn").addEventListener("click", () => {
+        const w = el.mapImage.naturalWidth;
+        const h = el.mapImage.naturalHeight;
+        if (!w || !h) return;
+        const rect = el.stage.getBoundingClientRect();
+        state.viewport.scale = 1;
+        state.viewport.x = (rect.width - w) / 2;
+        state.viewport.y = (rect.height - h) / 2;
+        applyTransform();
+      });
+
+      el.previewFastBtn.addEventListener("click", () => {
+        state.preview = true;
+        el.previewFastBtn.classList.add("active");
+        el.previewHdBtn.classList.remove("active");
+        scheduleRender(0);
+      });
+      el.previewHdBtn.addEventListener("click", () => {
+        state.preview = false;
+        el.previewHdBtn.classList.add("active");
+        el.previewFastBtn.classList.remove("active");
+        scheduleRender(0);
+      });
+
+      // Terrain Source Controls
+      el.srcSavedBtn.addEventListener("click", () => {
+        state.source = "saved";
+        syncControlsFromState();
+        scheduleRender(0);
+      });
+      el.srcGenBtn.addEventListener("click", () => {
+        state.source = "generate";
+        syncControlsFromState();
+        scheduleRender(0);
+      });
+      el.savedSelect.addEventListener("change", () => {
+        state.savedName = el.savedSelect.value;
+        updateExportSummary();
+        scheduleRender(0);
+      });
+      el.seedInput.addEventListener("change", () => {
+        state.terrain.seed = parseInt(el.seedInput.value, 10) || 42;
+        scheduleRender(40);
+      });
+      el.randomSeedBtn.addEventListener("click", () => {
+        const nextSeed = Math.floor(100000 + Math.random() * 899999);
+        state.terrain.seed = nextSeed;
+        el.seedInput.value = String(nextSeed);
+        scheduleRender(0);
+      });
+      el.resChips.addEventListener("click", (e) => {
+        const chip = e.target.closest(".chip");
+        if (!chip) return;
+        state.terrain.width = Number(chip.dataset.w);
+        state.terrain.height = Number(chip.dataset.h);
+        el.resLabel.textContent = `${state.terrain.width} × ${state.terrain.height}`;
+        for (const c of el.resChips.querySelectorAll(".chip")) {
+          c.classList.toggle("active", c === chip);
+        }
+        updateExportSummary();
+        scheduleRender(40);
+      });
+
+      const bindTerrainSlider = (inputEl, valEl, key, digits) => {
+        inputEl.addEventListener("input", () => {
+          const val = digits === 0 ? parseInt(inputEl.value, 10) : parseFloat(inputEl.value);
+          state.terrain[key] = val;
+          valEl.textContent = digits === 0 ? String(val) : val.toFixed(digits);
+          scheduleRender(140);
+        });
+      };
+      bindTerrainSlider(el.freqRange, el.valFreq, "base_frequency", 0);
+      bindTerrainSlider(el.octavesRange, el.valOctaves, "octaves", 0);
+      bindTerrainSlider(el.persistenceRange, el.valPersistence, "persistence", 2);
+
+      // Style Mode & Reset
+      el.modeSoftBtn.addEventListener("click", () => {
+        state.styleMode = "soft_relief";
+        syncControlsFromState();
+        scheduleRender(0);
+      });
+      el.modeHandBtn.addEventListener("click", () => {
+        state.styleMode = "hand_drawn";
+        syncControlsFromState();
+        scheduleRender(0);
+      });
+      el.resetStyleBtn.addEventListener("click", () => {
+        state.styles[state.styleMode] = { ...state.defaults[state.styleMode] };
+        syncControlsFromState();
+        scheduleRender(0);
+      });
+
+      const bindStyleSlider = (inputEl, valEl, key, fmt) => {
+        inputEl.addEventListener("input", () => {
+          const val = parseFloat(inputEl.value);
+          activeStyle()[key] = val;
+          valEl.textContent = fmt(val);
+          scheduleRender(100);
+        });
+      };
+
+      bindStyleSlider(el.azimuthRange, el.valAzimuth, "azimuth", (v) => `${Math.round(v)}°`);
+      bindStyleSlider(el.altitudeRange, el.valAltitude, "altitude", (v) => `${Math.round(v)}°`);
+      bindStyleSlider(el.exagRange, el.valExag, "relief_exaggeration", (v) => v.toFixed(2));
+      bindStyleSlider(el.shadowRange, el.valShadow, "shadow_strength", (v) => v.toFixed(2));
+      bindStyleSlider(el.highlightRange, el.valHighlight, "highlight_strength", (v) => v.toFixed(2));
+      bindStyleSlider(el.macroRange, el.valMacro, "macro_blend", (v) => v.toFixed(2));
+      bindStyleSlider(el.smoothRange, el.valSmooth, "contour_smoothing", (v) => v.toFixed(3));
+      bindStyleSlider(el.minLenRange, el.valMinLen, "min_contour_length", (v) => v.toFixed(3));
+      bindStyleSlider(el.alphaRange, el.valAlpha, "contour_alpha", (v) => v.toFixed(2));
+      bindStyleSlider(el.hatchRange, el.valHatch, "hatch_strength", (v) => v.toFixed(2));
+      bindStyleSlider(el.grainRange, el.valGrain, "paper_grain", (v) => v.toFixed(3));
+      bindStyleSlider(el.roughRange, el.valRough, "ink_roughness", (v) => v.toFixed(2));
+      bindStyleSlider(el.majorLwRange, el.valMajorLw, "major_linewidth", (v) => v.toFixed(2));
+
+      el.intervalRange.addEventListener("input", () => {
+        const interval = parseFloat(el.intervalRange.value);
+        const s = activeStyle();
+        s.interval = interval;
+        s.major_interval = Number((interval * state.majorMultiplier).toFixed(4));
+        el.valInterval.textContent = interval.toFixed(2);
+        el.valMajor.textContent = `${state.majorMultiplier}× (${s.major_interval.toFixed(2)})`;
+        scheduleRender(110);
+      });
+
+      el.majorChips.addEventListener("click", (e) => {
+        const chip = e.target.closest(".chip");
+        if (!chip) return;
+        state.majorMultiplier = Number(chip.dataset.mult);
+        const s = activeStyle();
+        s.major_interval = Number((s.interval * state.majorMultiplier).toFixed(4));
+        el.valMajor.textContent = `${state.majorMultiplier}× (${s.major_interval.toFixed(2)})`;
+        for (const c of el.majorChips.querySelectorAll(".chip")) {
+          c.classList.toggle("active", c === chip);
+        }
+        scheduleRender(40);
+      });
+
+      // Export High-Res Base Map
+      el.exportBtn.addEventListener("click", async () => {
+        el.exportBtn.disabled = true;
+        el.exportBtn.textContent = "正在导出高清底图...";
+        try {
+          const res = await fetch("/api/export", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(buildRequestPayload(false)),
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || "导出失败");
+          state.savedHeightmaps = data.saved_heightmaps || state.savedHeightmaps;
+          refreshSavedDropdown();
+          showToast(
+            `已导出 ${data.width}×${data.height} 底图（${Math.round(data.elapsed_ms)} ms）<br>` +
+            `<span style="color:#b8bec5;">output/${data.relative_png}</span>` +
+            `<a href="${data.download_url}" download>下载 PNG</a>`
+          );
+        } catch (err) {
+          showToast(`导出失败：${err.message}`, true);
+        } finally {
+          el.exportBtn.disabled = false;
+          el.exportBtn.textContent = "导出高清底图并保存参数";
+        }
+      });
+    }
+
+    async function init() {
+      bindEvents();
+      try {
+        const res = await fetch("/api/state");
+        const data = await res.json();
+        state.catalog = data.palettes;
+        state.defaults = data.defaults;
+        state.savedHeightmaps = data.saved_heightmaps || [];
+        state.terrain = { ...data.defaults.terrain };
+        state.styles.soft_relief = { ...data.defaults.soft_relief };
+        state.styles.hand_drawn = { ...data.defaults.hand_drawn };
+
+        if (state.savedHeightmaps.length > 0) {
+          const preferred = state.savedHeightmaps.find((x) => x.name === "20260811");
+          state.savedName = preferred ? preferred.name : state.savedHeightmaps[0].name;
+          state.source = "saved";
+        } else {
+          state.source = "generate";
+        }
+
+        el.seedInput.value = String(state.terrain.seed);
+        refreshSavedDropdown();
+        syncControlsFromState();
+        runRender();
+      } catch (err) {
+        setStatus("连接失败", false);
+        showToast(`无法加载工坊状态：${err.message}`, true);
+      }
+    }
+
+    init();
+  </script>
+</body>
+</html>

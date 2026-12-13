@@ -7,6 +7,8 @@ import numpy as np
 from render.hillshade import (
     calculate_hillshade,
     calculate_multidirectional_hillshade,
+    calculate_normalized_hillshade,
+    calculate_soft_relief,
 )
 
 
@@ -64,6 +66,49 @@ class HillshadeTests(unittest.TestCase):
             float(multidirectional.mean()),
             float(opposing_single_light.mean()),
         )
+
+    def test_normalized_hillshade_is_consistent_across_resolutions(self) -> None:
+        coarse = np.tile(
+            np.linspace(0.0, 1.0, 64, dtype=np.float32),
+            (48, 1),
+        )
+        fine = np.tile(
+            np.linspace(0.0, 1.0, 256, dtype=np.float32),
+            (192, 1),
+        )
+
+        coarse_shade = calculate_normalized_hillshade(coarse)
+        fine_shade = calculate_normalized_hillshade(fine)
+
+        self.assertAlmostEqual(
+            float(coarse_shade.mean()),
+            float(fine_shade.mean()),
+            places=3,
+        )
+
+    def test_soft_relief_is_neutral_on_flat_terrain_and_validates_inputs(self) -> None:
+        flat = np.full((32, 40), 0.5, dtype=np.float32)
+
+        relief_delta, ambient_offset = calculate_soft_relief(flat)
+
+        self.assertEqual(relief_delta.shape, flat.shape)
+        self.assertEqual(relief_delta.dtype, np.float32)
+        self.assertEqual(ambient_offset.shape, flat.shape)
+        self.assertEqual(ambient_offset.dtype, np.float32)
+        self.assertTrue(np.isfinite(relief_delta).all())
+        self.assertTrue(np.isfinite(ambient_offset).all())
+        np.testing.assert_allclose(relief_delta, 0.0, atol=1e-5)
+        np.testing.assert_allclose(ambient_offset, 0.0, atol=1e-5)
+
+        for invalid_kwargs in (
+            {"macro_blend": 1.2},
+            {"macro_sigma_fraction": -0.01},
+            {"ambient_strength": 1.5},
+            {"relief_exaggeration": 0.0},
+        ):
+            with self.subTest(invalid_kwargs=invalid_kwargs):
+                with self.assertRaises(ValueError):
+                    calculate_soft_relief(flat, **invalid_kwargs)
 
 
 if __name__ == "__main__":

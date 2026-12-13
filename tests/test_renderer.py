@@ -8,10 +8,18 @@ import numpy as np
 from matplotlib import image as matplotlib_image
 
 from render.map_renderer import (
+    HAND_DRAWN_PALETTES,
+    RELIEF_PALETTES,
+    HandDrawnStyleConfig,
+    ReliefStyleConfig,
+    compose_hand_drawn_rgb,
+    compose_soft_relief_rgb,
     save_contour_map,
     save_faceted_terrain_map,
+    save_hand_drawn_terrain_map,
     save_heightmap_preview,
     save_shaded_terrain_map,
+    save_soft_relief_terrain_map,
     save_terrain_map,
 )
 
@@ -199,6 +207,119 @@ class TerrainMapTests(unittest.TestCase):
                     mesh_rows=3,
                     excluded_triangles=np.zeros(11, dtype=np.bool_),
                 )
+
+
+class SoftReliefMapTests(unittest.TestCase):
+    def test_compose_soft_relief_rgb_supports_all_palettes_without_mutating_input(
+        self,
+    ) -> None:
+        y, x = np.mgrid[-1.0:1.0:61j, -1.0:1.0:81j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+        original = heightmap.copy()
+
+        for palette_name in RELIEF_PALETTES:
+            with self.subTest(palette=palette_name):
+                config = ReliefStyleConfig(palette=palette_name)
+                rgb = compose_soft_relief_rgb(heightmap, config)
+                self.assertEqual(rgb.shape, (*heightmap.shape, 3))
+                self.assertEqual(rgb.dtype, np.float32)
+                self.assertTrue(np.isfinite(rgb).all())
+                self.assertGreaterEqual(float(rgb.min()), 0.0)
+                self.assertLessEqual(float(rgb.max()), 1.0)
+                self.assertIn("palette", config.to_dict())
+
+        np.testing.assert_array_equal(heightmap, original)
+
+    def test_save_soft_relief_terrain_map_produces_exact_size_warm_cool_image(
+        self,
+    ) -> None:
+        y, x = np.mgrid[-1.0:1.0:81j, -1.0:1.0:101j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "soft_relief.png"
+            returned_path = save_soft_relief_terrain_map(
+                heightmap,
+                output_path,
+                config=ReliefStyleConfig(palette="swiss_sage"),
+            )
+            image = matplotlib_image.imread(output_path)
+
+        self.assertEqual(returned_path, output_path)
+        self.assertEqual(image.shape[:2], heightmap.shape)
+        # Northwest-facing sunlit quadrant should be brighter than southeast-facing shaded quadrant.
+        nw_brightness = float(image[:35, :45, :3].mean())
+        se_brightness = float(image[45:, 55:, :3].mean())
+        self.assertGreater(nw_brightness, se_brightness)
+
+    def test_rejects_invalid_relief_style_config(self) -> None:
+        invalid_cases = (
+            {"palette": "unknown_theme"},
+            {"altitude": 0.0},
+            {"relief_exaggeration": -0.1},
+            {"shadow_strength": 1.2},
+            {"highlight_strength": -0.1},
+            {"major_interval": 0.25, "interval": 0.08},
+            {"contour_alpha": 1.5},
+            {"contour_smoothing": 0.2},
+            {"min_contour_length": -0.1},
+        )
+        for kwargs in invalid_cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    ReliefStyleConfig(**kwargs)
+
+
+class HandDrawnMapTests(unittest.TestCase):
+    def test_compose_hand_drawn_rgb_is_reproducible_and_preserves_input(self) -> None:
+        y, x = np.mgrid[-1.0:1.0:61j, -1.0:1.0:81j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+        original = heightmap.copy()
+
+        for palette_name in HAND_DRAWN_PALETTES:
+            with self.subTest(palette=palette_name):
+                config = HandDrawnStyleConfig(palette=palette_name, seed=7)
+                first = compose_hand_drawn_rgb(heightmap, config)
+                second = compose_hand_drawn_rgb(heightmap, config)
+                self.assertEqual(first.shape, (*heightmap.shape, 3))
+                self.assertEqual(first.dtype, np.float32)
+                self.assertTrue(np.isfinite(first).all())
+                self.assertGreaterEqual(float(first.min()), 0.0)
+                self.assertLessEqual(float(first.max()), 1.0)
+                np.testing.assert_array_equal(first, second)
+                self.assertIn("ink_roughness", config.to_dict())
+
+        np.testing.assert_array_equal(heightmap, original)
+
+    def test_save_hand_drawn_terrain_map_produces_exact_size_png(self) -> None:
+        y, x = np.mgrid[-1.0:1.0:81j, -1.0:1.0:101j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output_path = Path(temporary_directory) / "hand_drawn.png"
+            returned_path = save_hand_drawn_terrain_map(
+                heightmap,
+                output_path,
+                config=HandDrawnStyleConfig(palette="ink_gouache", seed=3),
+            )
+            image = matplotlib_image.imread(output_path)
+
+        self.assertEqual(returned_path, output_path)
+        self.assertEqual(image.shape[:2], heightmap.shape)
+        self.assertLess(float(image[..., :3].min()), 0.35)
+
+    def test_rejects_invalid_hand_drawn_style_config(self) -> None:
+        invalid_cases = (
+            {"palette": "unknown"},
+            {"hatch_strength": 1.2},
+            {"paper_grain": 0.5},
+            {"ink_roughness": -0.2},
+            {"major_interval": 0.25, "interval": 0.08},
+        )
+        for kwargs in invalid_cases:
+            with self.subTest(kwargs=kwargs):
+                with self.assertRaises(ValueError):
+                    HandDrawnStyleConfig(**kwargs)
 
 
 if __name__ == "__main__":

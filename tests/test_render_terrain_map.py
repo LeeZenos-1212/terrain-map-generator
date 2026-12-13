@@ -74,6 +74,69 @@ class RenderTerrainMapCommandTests(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertEqual(image.shape[:2], heightmap.shape)
 
+    def test_soft_relief_flag_uses_palette_output_name_and_preserves_heightmap(
+        self,
+    ) -> None:
+        y, x = np.mgrid[-1.0:1.0:61j, -1.0:1.0:81j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            heightmap_path = Path(temporary_directory) / "heightmap.npy"
+            np.save(heightmap_path, heightmap, allow_pickle=False)
+            original_bytes = heightmap_path.read_bytes()
+
+            with redirect_stdout(StringIO()):
+                exit_code = main(
+                    [
+                        str(heightmap_path),
+                        "--with-soft-relief",
+                        "--palette",
+                        "arch_paper",
+                    ]
+                )
+
+            output_path = (
+                Path(temporary_directory) / "terrain_map_soft_arch_paper.png"
+            )
+            image = matplotlib_image.imread(output_path)
+            unchanged_bytes = heightmap_path.read_bytes()
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(image.shape[:2], heightmap.shape)
+        self.assertEqual(original_bytes, unchanged_bytes)
+
+    def test_hand_drawn_flag_uses_palette_output_name_and_preserves_heightmap(
+        self,
+    ) -> None:
+        y, x = np.mgrid[-1.0:1.0:61j, -1.0:1.0:81j]
+        heightmap = np.clip(1.0 - np.hypot(x, y), 0.0, 1.0).astype(np.float32)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            heightmap_path = Path(temporary_directory) / "heightmap.npy"
+            np.save(heightmap_path, heightmap, allow_pickle=False)
+            original_bytes = heightmap_path.read_bytes()
+
+            with redirect_stdout(StringIO()):
+                exit_code = main(
+                    [
+                        str(heightmap_path),
+                        "--with-hand-drawn",
+                        "--palette",
+                        "woodblock_indigo",
+                    ]
+                )
+
+            output_path = (
+                Path(temporary_directory)
+                / "terrain_map_hand_drawn_woodblock_indigo.png"
+            )
+            image = matplotlib_image.imread(output_path)
+            unchanged_bytes = heightmap_path.read_bytes()
+
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(image.shape[:2], heightmap.shape)
+        self.assertEqual(original_bytes, unchanged_bytes)
+
 
 if __name__ == "__main__":
     unittest.main()
