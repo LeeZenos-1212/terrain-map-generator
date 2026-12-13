@@ -214,6 +214,18 @@ def build_parser() -> argparse.ArgumentParser:
         default=0,
         help="deterministic seed for paper grain and ink wobble in hand-drawn mode (default: 0)",
     )
+    parser.add_argument(
+        "--sea-level",
+        type=float,
+        default=0.0,
+        help="water surface elevation from 0 (off) to below 1 (default: 0.0)",
+    )
+    parser.add_argument(
+        "--river-density",
+        type=float,
+        default=0.0,
+        help="natural downhill river network density from 0 (off) to 1 (default: 0.0)",
+    )
     return parser
 
 
@@ -272,6 +284,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 seed=args.style_seed,
                 interval=interval,
                 major_interval=major_interval,
+                sea_level=args.sea_level,
+                river_density=args.river_density,
             )
             saved_path = save_hand_drawn_terrain_map(
                 heightmap,
@@ -299,6 +313,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 contour_alpha=args.contour_alpha,
                 contour_smoothing=args.contour_smoothing,
                 min_contour_length=args.min_contour_length,
+                sea_level=args.sea_level,
+                river_density=args.river_density,
             )
             saved_path = save_soft_relief_terrain_map(
                 heightmap,

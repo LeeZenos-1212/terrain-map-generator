@@ -24,8 +24,11 @@ from render.map_renderer import (
     RELIEF_PALETTES,
     HandDrawnStyleConfig,
     ReliefStyleConfig,
+    render_base_layer_png_bytes,
     render_hand_drawn_png_bytes,
+    render_linework_layer_png_bytes,
     render_soft_relief_png_bytes,
+    render_vectors_svg,
 )
 
 
@@ -187,6 +190,8 @@ def _parse_style_config(
             contour_alpha=float(merged["contour_alpha"]),
             contour_smoothing=float(merged["contour_smoothing"]),
             min_contour_length=float(merged["min_contour_length"]),
+            sea_level=float(merged["sea_level"]),
+            river_density=float(merged["river_density"]),
         )
     if style_mode == "hand_drawn":
         defaults = HandDrawnStyleConfig().to_dict()
@@ -205,6 +210,8 @@ def _parse_style_config(
             major_interval=float(merged["major_interval"]),
             minor_linewidth=float(merged["minor_linewidth"]),
             major_linewidth=float(merged["major_linewidth"]),
+            sea_level=float(merged["sea_level"]),
+            river_density=float(merged["river_density"]),
         )
     raise ValueError("style_mode must be soft_relief or hand_drawn")
 
@@ -377,6 +384,7 @@ class StudioService:
             save_heightmap(heightmap, run_dir)
             heightmap_saved = True
 
+        export_layers = bool(payload.get("export_layers", False))
         with self._render_lock:
             if isinstance(style_config, ReliefStyleConfig):
                 png_bytes = render_soft_relief_png_bytes(heightmap, config=style_config)
@@ -385,8 +393,48 @@ class StudioService:
                 png_bytes = render_hand_drawn_png_bytes(heightmap, config=style_config)
                 file_stem = f"terrain_map_hand_drawn_{style_config.palette}"
 
+            base_bytes: bytes | None = None
+            linework_bytes: bytes | None = None
+            svg_text: str | None = None
+            if export_layers:
+                base_bytes = render_base_layer_png_bytes(
+                    heightmap,
+                    style_mode=style_mode,
+                    config=style_config,
+                )
+                linework_bytes = render_linework_layer_png_bytes(
+                    heightmap,
+                    style_mode=style_mode,
+                    config=style_config,
+                )
+                svg_text = render_vectors_svg(
+                    heightmap,
+                    style_mode=style_mode,
+                    config=style_config,
+                )
+
         png_path = run_dir / f"{file_stem}.png"
         png_path.write_bytes(png_bytes)
+
+        layer_exports: dict[str, dict[str, str]] = {}
+        if export_layers and base_bytes is not None and linework_bytes is not None and svg_text is not None:
+            base_path = run_dir / f"{file_stem}_base.png"
+            linework_path = run_dir / f"{file_stem}_linework.png"
+            svg_path = run_dir / f"{file_stem}_vectors.svg"
+            base_path.write_bytes(base_bytes)
+            linework_path.write_bytes(linework_bytes)
+            svg_path.write_text(svg_text, encoding="utf-8")
+            for key, path_obj in (
+                ("base_png", base_path),
+                ("linework_png", linework_path),
+                ("vectors_svg", svg_path),
+            ):
+                rel = f"{run_name}/{path_obj.name}"
+                layer_exports[key] = {
+                    "path": str(path_obj),
+                    "relative": rel,
+                    "download_url": f"/api/download?file={urllib.parse.quote(rel)}",
+                }
 
         style_metadata = {
             "style_mode": style_mode,
@@ -410,6 +458,7 @@ class StudioService:
             "style_path": str(style_json_path),
             "relative_png": relative_png,
             "download_url": f"/api/download?file={urllib.parse.quote(relative_png)}",
+            "layers": layer_exports,
             "width": int(heightmap.shape[1]),
             "height": int(heightmap.shape[0]),
             "heightmap_saved": heightmap_saved,
@@ -423,8 +472,8 @@ class StudioService:
         candidate = (self.output_dir / relative_file).resolve()
         if not candidate.is_relative_to(self.output_dir) or not candidate.is_file():
             raise ValueError("requested file not found")
-        if candidate.suffix.lower() not in {".png", ".json"}:
-            raise ValueError("only PNG and JSON files can be downloaded")
+        if candidate.suffix.lower() not in {".png", ".svg", ".json"}:
+            raise ValueError("only PNG, SVG, and JSON files can be downloaded")
         return candidate
 
 
@@ -484,11 +533,13 @@ def _make_handler(service: StudioService) -> type[BaseHTTPRequestHandler]:
                     self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(error)})
                     return
                 body = file_path.read_bytes()
-                content_type = (
-                    "image/png"
-                    if file_path.suffix.lower() == ".png"
-                    else "application/json; charset=utf-8"
-                )
+                suffix = file_path.suffix.lower()
+                if suffix == ".png":
+                    content_type = "image/png"
+                elif suffix == ".svg":
+                    content_type = "image/svg+xml; charset=utf-8"
+                else:
+                    content_type = "application/json; charset=utf-8"
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Content-Length", str(len(body)))

@@ -154,6 +154,57 @@ class StudioServerTests(unittest.TestCase):
             self._opener.open(f"{self.base_url}/api/download?file=../studio.py")
         self.assertEqual(ctx.exception.code, 400)
 
+    def test_layered_export_produces_base_png_transparent_linework_and_svg(
+        self,
+    ) -> None:
+        status, _, body = self._post_json(
+            "/api/export",
+            {
+                "source": "generate",
+                "terrain": {
+                    "seed": 8888,
+                    "width": 120,
+                    "height": 90,
+                    "base_frequency": 2,
+                    "octaves": 4,
+                    "persistence": 0.5,
+                    "lacunarity": 2.0,
+                },
+                "style_mode": "soft_relief",
+                "style": {
+                    "palette": "swiss_sage",
+                    "sea_level": 0.30,
+                    "river_density": 0.55,
+                },
+                "export_layers": True,
+            },
+        )
+        self.assertEqual(status, 200)
+        exported = json.loads(body.decode("utf-8"))
+        layers = exported["layers"]
+        self.assertIn("base_png", layers)
+        self.assertIn("linework_png", layers)
+        self.assertIn("vectors_svg", layers)
+
+        base_path = Path(layers["base_png"]["path"])
+        linework_path = Path(layers["linework_png"]["path"])
+        svg_path = Path(layers["vectors_svg"]["path"])
+        self.assertTrue(base_path.is_file())
+        self.assertTrue(linework_path.is_file())
+        self.assertTrue(svg_path.is_file())
+
+        svg_text = svg_path.read_text(encoding="utf-8")
+        self.assertIn('viewBox="0 0 120 90"', svg_text)
+        self.assertIn('id="major-contours"', svg_text)
+        self.assertIn('id="shoreline"', svg_text)
+
+        # SVG download endpoint should return image/svg+xml.
+        with self._opener.open(
+            f"{self.base_url}{layers['vectors_svg']['download_url']}"
+        ) as svg_response:
+            self.assertEqual(svg_response.status, 200)
+            self.assertIn("image/svg+xml", svg_response.headers["Content-Type"])
+
 
 if __name__ == "__main__":
     unittest.main()

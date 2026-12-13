@@ -559,6 +559,25 @@
 
           <div class="divider"></div>
 
+          <!-- Natural Hydrology Controls -->
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">海平面水位 (0 = 关闭)</span>
+              <span class="control-value" id="valSeaLevel">0.00</span>
+            </div>
+            <input type="range" id="seaLevelRange" min="0.00" max="0.65" step="0.02" value="0.00" />
+          </div>
+
+          <div class="control">
+            <div class="control-top">
+              <span class="control-label">自然河流密度 (0 = 关闭)</span>
+              <span class="control-value" id="valRiver">0.00</span>
+            </div>
+            <input type="range" id="riverRange" min="0.00" max="1.00" step="0.05" value="0.00" />
+          </div>
+
+          <div class="divider"></div>
+
           <!-- Shared Lighting & Contour Controls -->
           <div class="control">
             <div class="control-top">
@@ -694,7 +713,10 @@
           <span id="exportSummary">目标：当前样式高清底图</span>
           <span style="font-family:var(--font-mono);" id="exportDims">1280 × 960</span>
         </div>
-        <button class="btn-primary" id="exportBtn">导出高清底图并保存参数</button>
+        <div class="row" style="margin-bottom:0;">
+          <button class="btn-primary" id="exportBtn" style="flex:1;">导出高清合图</button>
+          <button class="btn-secondary" id="exportLayersBtn" title="导出纯底图 PNG + 透明线稿 PNG + 可编辑矢量 SVG">导出分层 + SVG</button>
+        </div>
       </div>
     </aside>
   </div>
@@ -792,7 +814,12 @@
       valMajorLw: document.getElementById("valMajorLw"),
       previewFastBtn: document.getElementById("previewFastBtn"),
       previewHdBtn: document.getElementById("previewHdBtn"),
+      seaLevelRange: document.getElementById("seaLevelRange"),
+      riverRange: document.getElementById("riverRange"),
+      valSeaLevel: document.getElementById("valSeaLevel"),
+      valRiver: document.getElementById("valRiver"),
       exportBtn: document.getElementById("exportBtn"),
+      exportLayersBtn: document.getElementById("exportLayersBtn"),
       exportSummary: document.getElementById("exportSummary"),
       exportDims: document.getElementById("exportDims"),
     };
@@ -924,6 +951,10 @@
 
       el.azimuthRange.value = s.azimuth;
       el.valAzimuth.textContent = `${Math.round(s.azimuth)}°`;
+      el.seaLevelRange.value = s.sea_level;
+      el.valSeaLevel.textContent = Number(s.sea_level).toFixed(2);
+      el.riverRange.value = s.river_density;
+      el.valRiver.textContent = Number(s.river_density).toFixed(2);
       el.altitudeRange.value = s.altitude;
       el.valAltitude.textContent = `${Math.round(s.altitude)}°`;
       el.exagRange.value = s.relief_exaggeration;
@@ -1174,6 +1205,8 @@
       };
 
       bindStyleSlider(el.azimuthRange, el.valAzimuth, "azimuth", (v) => `${Math.round(v)}°`);
+      bindStyleSlider(el.seaLevelRange, el.valSeaLevel, "sea_level", (v) => v.toFixed(2));
+      bindStyleSlider(el.riverRange, el.valRiver, "river_density", (v) => v.toFixed(2));
       bindStyleSlider(el.altitudeRange, el.valAltitude, "altitude", (v) => `${Math.round(v)}°`);
       bindStyleSlider(el.exagRange, el.valExag, "relief_exaggeration", (v) => v.toFixed(2));
       bindStyleSlider(el.shadowRange, el.valShadow, "shadow_strength", (v) => v.toFixed(2));
@@ -1210,32 +1243,45 @@
         scheduleRender(40);
       });
 
-      // Export High-Res Base Map
-      el.exportBtn.addEventListener("click", async () => {
+      // Export High-Res Base Map & Layered Creative Assets
+      async function triggerExport(exportLayers) {
         el.exportBtn.disabled = true;
-        el.exportBtn.textContent = "正在导出高清底图...";
+        el.exportLayersBtn.disabled = true;
+        const activeBtn = exportLayers ? el.exportLayersBtn : el.exportBtn;
+        const originalText = activeBtn.textContent;
+        activeBtn.textContent = exportLayers ? "正在导出分层..." : "正在导出高清...";
         try {
+          const payload = { ...buildRequestPayload(false), export_layers: exportLayers };
           const res = await fetch("/api/export", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(buildRequestPayload(false)),
+            body: JSON.stringify(payload),
           });
           const data = await res.json();
           if (!res.ok) throw new Error(data.error || "导出失败");
           state.savedHeightmaps = data.saved_heightmaps || state.savedHeightmaps;
           refreshSavedDropdown();
+
+          let links = `<a href="${data.download_url}" download>合图 PNG</a>`;
+          if (data.layers && data.layers.base_png) {
+            links += `<a href="${data.layers.base_png.download_url}" download>纯底图</a>`;
+            links += `<a href="${data.layers.linework_png.download_url}" download>透明线稿</a>`;
+            links += `<a href="${data.layers.vectors_svg.download_url}" download>矢量 SVG</a>`;
+          }
           showToast(
-            `已导出 ${data.width}×${data.height} 底图（${Math.round(data.elapsed_ms)} ms）<br>` +
-            `<span style="color:#b8bec5;">output/${data.relative_png}</span>` +
-            `<a href="${data.download_url}" download>下载 PNG</a>`
+            `已导出 ${data.width}×${data.height}（${Math.round(data.elapsed_ms)} ms）<br>` +
+            `<span style="color:#b8bec5;">output/${data.relative_png}</span><br>${links}`
           );
         } catch (err) {
           showToast(`导出失败：${err.message}`, true);
         } finally {
           el.exportBtn.disabled = false;
-          el.exportBtn.textContent = "导出高清底图并保存参数";
+          el.exportLayersBtn.disabled = false;
+          activeBtn.textContent = originalText;
         }
-      });
+      }
+      el.exportBtn.addEventListener("click", () => triggerExport(false));
+      el.exportLayersBtn.addEventListener("click", () => triggerExport(true));
     }
 
     async function init() {
